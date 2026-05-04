@@ -37,6 +37,7 @@ def parse_args():
     p.add_argument("--kl-weight", type=float, default=1e-3)
     p.add_argument("--contrastive-weight", type=float, default=1.0)
     p.add_argument("--temperature", type=float, default=0.1)
+    p.add_argument("--deterministic", action="store_true", help="Use encoder mu directly during training")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -104,6 +105,7 @@ def main():
                 kl_weight=args.kl_weight,
                 contrastive_weight=args.contrastive_weight,
                 temperature=args.temperature,
+                sample_latent=not args.deterministic,
             )
             loss["loss"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -122,6 +124,7 @@ def main():
                     kl_weight=args.kl_weight,
                     contrastive_weight=args.contrastive_weight,
                     temperature=args.temperature,
+                    sample_latent=not args.deterministic,
                 )
                 val_loss += float(loss["loss"])
 

@@ -113,8 +113,9 @@ class NewKrakencoder(nn.Module):
         kl_weight: float = 1e-3,
         contrastive_weight: float = 1.0,
         temperature: float = 0.1,
+        sample_latent: bool = True,
     ):
-        z, mu, logvar = self.encode(x, sample=True)
+        z, mu, logvar = self.encode(x, sample=sample_latent)
         flavors = list(x.keys())
 
         recon_loss = x[next(iter(x))].new_tensor(0.0)

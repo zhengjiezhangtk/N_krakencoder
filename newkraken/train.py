@@ -38,6 +38,8 @@ def parse_args():
     p.add_argument("--contrastive-weight", type=float, default=1.0)
     p.add_argument("--temperature", type=float, default=0.1)
     p.add_argument("--deterministic", action="store_true", help="Use encoder mu directly during training")
+    p.add_argument("--patience", type=int, default=0, help="Early-stop after this many non-improving epochs; 0 disables it")
+    p.add_argument("--min-delta", type=float, default=0.0, help="Minimum validation loss improvement for best checkpoint")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -68,8 +70,48 @@ def load_arrays(args):
     return data, train_idx, val_idx, subjects_ref or []
 
 
+def make_checkpoint(
+    model,
+    input_dims,
+    transformers,
+    train_idx,
+    val_idx,
+    subjects,
+    args,
+    history,
+    best_epoch,
+    best_val_loss,
+    checkpoint_kind,
+    stopped_early,
+):
+    return {
+        "model_state": model.state_dict(),
+        "input_dims": input_dims,
+        "flavors": list(input_dims.keys()),
+        "latent_dim": args.latent_dim,
+        "hidden_dims": args.hidden_dims,
+        "dropout": args.dropout,
+        "transformers": transformers,
+        "train_idx": train_idx,
+        "val_idx": val_idx,
+        "subjects": subjects,
+        "args": vars(args),
+        "history": history,
+        "epoch": history[-1]["epoch"] if history else 0,
+        "best_epoch": best_epoch,
+        "best_val_loss": best_val_loss,
+        "checkpoint_kind": checkpoint_kind,
+        "stopped_early": stopped_early,
+    }
+
+
 def main():
     args = parse_args()
+    if args.patience < 0:
+        raise ValueError("--patience must be >= 0")
+    if args.min_delta < 0:
+        raise ValueError("--min-delta must be >= 0")
+
     outdir = Path(args.outputdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -92,6 +134,11 @@ def main():
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
 
     history = []
+    best_ckpt = outdir / "newkraken_best.pt"
+    best_epoch = 0
+    best_val_loss = float("inf")
+    epochs_without_improvement = 0
+    stopped_early = False
     for epoch in range(args.epochs):
         model.train()
         train_loss = 0.0
@@ -133,28 +180,79 @@ def main():
             "train_loss": train_loss / max(1, len(train_loader)),
             "val_loss": val_loss / max(1, len(val_loader)),
         }
-        history.append(row)
-        print(f"epoch {row['epoch']:04d} train={row['train_loss']:.4f} val={row['val_loss']:.4f}")
+        improved = row["val_loss"] < best_val_loss - args.min_delta
+        if improved:
+            best_epoch = row["epoch"]
+            best_val_loss = row["val_loss"]
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
 
-    checkpoint = {
-        "model_state": model.state_dict(),
-        "input_dims": input_dims,
-        "flavors": list(input_dims.keys()),
-        "latent_dim": args.latent_dim,
-        "hidden_dims": args.hidden_dims,
-        "dropout": args.dropout,
-        "transformers": transformers,
-        "train_idx": train_idx,
-        "val_idx": val_idx,
-        "subjects": subjects,
-        "args": vars(args),
-        "history": history,
-    }
+        row["is_best"] = improved
+        row["best_val_loss"] = best_val_loss
+        row["epochs_without_improvement"] = epochs_without_improvement
+        history.append(row)
+        best_mark = " best" if improved else ""
+        print(
+            f"epoch {row['epoch']:04d} train={row['train_loss']:.4f} "
+            f"val={row['val_loss']:.4f} no_improve={epochs_without_improvement}{best_mark}"
+        )
+
+        if improved:
+            torch.save(
+                make_checkpoint(
+                    model,
+                    input_dims,
+                    transformers,
+                    train_idx,
+                    val_idx,
+                    subjects,
+                    args,
+                    history,
+                    best_epoch,
+                    best_val_loss,
+                    "best_val",
+                    stopped_early,
+                ),
+                best_ckpt,
+            )
+
+        if args.patience > 0 and epochs_without_improvement >= args.patience:
+            stopped_early = True
+            print(f"Early stopping at epoch {row['epoch']:04d}; best epoch was {best_epoch:04d}")
+            break
+
+    checkpoint = make_checkpoint(
+        model,
+        input_dims,
+        transformers,
+        train_idx,
+        val_idx,
+        subjects,
+        args,
+        history,
+        best_epoch,
+        best_val_loss,
+        "last",
+        stopped_early,
+    )
     ckpt = outdir / "newkraken_checkpoint.pt"
     torch.save(checkpoint, ckpt)
+    if best_epoch == 0:
+        torch.save(checkpoint, best_ckpt)
     with open(outdir / "train_history.json", "w") as f:
         json.dump(history, f, indent=2)
+    with open(outdir / "train_summary.json", "w") as f:
+        json.dump({
+            "best_epoch": best_epoch,
+            "best_val_loss": best_val_loss,
+            "stopped_early": stopped_early,
+            "epochs_ran": len(history),
+            "last_checkpoint": str(ckpt),
+            "best_checkpoint": str(best_ckpt),
+        }, f, indent=2)
     print(f"Saved {ckpt}")
+    print(f"Saved best validation checkpoint: {best_ckpt}")
 
 
 if __name__ == "__main__":

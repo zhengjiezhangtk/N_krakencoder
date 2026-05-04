@@ -43,8 +43,12 @@ for key in sorted(bucket):
 print("")
 print("path\ttop1acc\ttop2acc\tavgrank_pct\tavgcorr_resid")
 for row in rows:
+    source = row["source"]
+    fusion_source = row.get("fusion_source", "")
+    if fusion_source and fusion_source != source:
+        source = f"{source}[{fusion_source}]"
     print(
-        f"{row['source']}->{row['target']}\t"
+        f"{source}->{row['target']}\t"
         f"{float(row['top1acc']):.6f}\t{float(row['top2acc']):.6f}\t"
         f"{float(row['avgrank_pct']):.6f}\t{float(row['avgcorr_resid']):.6f}"
     )

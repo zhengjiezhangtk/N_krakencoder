@@ -20,6 +20,9 @@ def parse_args():
     p.add_argument("--synthetic", action="store_true")
     p.add_argument("--fusioninclude", nargs="*", default=["fusionAll=all"])
     p.add_argument("--outputname", default="all")
+    p.add_argument("--output-aware", action="store_true", help="Pick one fusion source per target output")
+    p.add_argument("--output-aware-name", default="outputAware")
+    p.add_argument("--output-aware-map", nargs="*", default=["fusionOrig15=FC,SC", "fusionR2SN=R2SN"])
     p.add_argument("--fusionnorm", action="store_true")
     p.add_argument("--csv", default="newkraken_eval.csv")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -58,6 +61,25 @@ def match_flavors(pattern: str, flavors):
     return out
 
 
+def parse_named_patterns(specs, arg_name):
+    out = []
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(f"{arg_name} entries must look like NAME=PATTERN: {spec}")
+        name, pattern = spec.split("=", 1)
+        if not name or not pattern:
+            raise ValueError(f"{arg_name} entries must look like NAME=PATTERN: {spec}")
+        out.append((name, pattern))
+    return out
+
+
+def choose_output_source(target, output_rules):
+    matches = [source for source, pattern in output_rules if target in match_flavors(pattern, [target])]
+    if len(matches) > 1:
+        raise ValueError(f"Multiple output-aware fusion sources match {target}: {matches}")
+    return matches[0] if matches else None
+
+
 def main():
     args = parse_args()
     checkpoint = torch.load(args.checkpoint, map_location=args.device)
@@ -86,28 +108,64 @@ def main():
     model.eval()
 
     outputs = flavors if args.outputname == "all" else match_flavors(args.outputname, flavors)
+    fusion_specs = []
+    for fusion_name, pattern in parse_named_patterns(args.fusioninclude, "--fusioninclude"):
+        include = match_flavors(pattern, flavors)
+        if not include:
+            raise ValueError(f"No flavors matched --fusioninclude {fusion_name}={pattern}")
+        fusion_specs.append((fusion_name, include))
+
+    fusion_by_name = {name: include for name, include in fusion_specs}
+    if len(fusion_by_name) != len(fusion_specs):
+        raise ValueError("Duplicate fusion source names in --fusioninclude")
+
+    output_rules = parse_named_patterns(args.output_aware_map, "--output-aware-map")
+    if args.output_aware:
+        missing = [name for name, _ in output_rules if name not in fusion_by_name]
+        if missing:
+            raise ValueError(f"--output-aware-map sources are missing from --fusioninclude: {missing}")
+
     rows = []
     with torch.no_grad():
         x = {name: tensors[name][split_idx] for name in flavors}
         z, _, _ = model.encode(x, sample=False)
-        for spec in args.fusioninclude:
-            fusion_name, pattern = spec.split("=", 1)
-            include = match_flavors(pattern, flavors)
-            fused = model.fuse(z, include, normalize=args.fusionnorm)
+        fused_cache = {}
+
+        def get_fused(fusion_name):
+            if fusion_name not in fused_cache:
+                fused_cache[fusion_name] = model.fuse(z, fusion_by_name[fusion_name], normalize=args.fusionnorm)
+            return fused_cache[fusion_name]
+
+        def append_metrics(source, fusion_name, fused, target):
+            pred_pc = model.decode(fused, target).cpu().numpy()
+            transformer = checkpoint["transformers"][target]
+            pred = transformer.inverse_transform(pred_pc)
+            true = arrays[target][split_idx]
+            top1, top2, rank_pct, resid = corr_metrics(true, pred)
+            rows.append({
+                "source": source,
+                "fusion_source": fusion_name,
+                "target": target,
+                "top1acc": top1,
+                "top2acc": top2,
+                "avgrank_pct": rank_pct,
+                "avgcorr_resid": resid,
+            })
+
+        if args.output_aware:
             for target in outputs:
-                pred_pc = model.decode(fused, target).cpu().numpy()
-                transformer = checkpoint["transformers"][target]
-                pred = transformer.inverse_transform(pred_pc)
-                true = arrays[target][split_idx]
-                top1, top2, rank_pct, resid = corr_metrics(true, pred)
-                rows.append({
-                    "source": fusion_name,
-                    "target": target,
-                    "top1acc": top1,
-                    "top2acc": top2,
-                    "avgrank_pct": rank_pct,
-                    "avgcorr_resid": resid,
-                })
+                fusion_name = choose_output_source(target, output_rules)
+                if fusion_name is None:
+                    raise ValueError(f"No --output-aware-map rule matched target {target}")
+                append_metrics(args.output_aware_name, fusion_name, get_fused(fusion_name), target)
+        else:
+            for fusion_name, _ in fusion_specs:
+                fused = get_fused(fusion_name)
+                for target in outputs:
+                    append_metrics(fusion_name, fusion_name, fused, target)
+
+    if not rows:
+        raise ValueError("No evaluation rows were produced")
 
     outcsv = Path(args.csv)
     outcsv.parent.mkdir(parents=True, exist_ok=True)

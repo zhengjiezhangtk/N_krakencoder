@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
+REMOTE=${REMOTE:-n10}
+EPOCHS=${EPOCHS:-200}
+PATIENCE=${PATIENCE:-0}
+MIN_DELTA=${MIN_DELTA:-0.0001}
+RETRIEVAL_EVAL_EVERY=${RETRIEVAL_EVAL_EVERY:-5}
+CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0}
+
+ssh "$REMOTE" "cd '$ROOT' && EPOCHS='$EPOCHS' PATIENCE='$PATIENCE' MIN_DELTA='$MIN_DELTA' RETRIEVAL_EVAL_EVERY='$RETRIEVAL_EVAL_EVERY' CUDA_VISIBLE_DEVICES='$CUDA_VISIBLE_DEVICES' '$ROOT/scripts/train_hcp19_outputaware_medium_retrieval_compare.sh'"

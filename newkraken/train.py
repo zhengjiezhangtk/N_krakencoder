@@ -40,6 +40,11 @@ def parse_args():
     p.add_argument("--deterministic", action="store_true", help="Use encoder mu directly during training")
     p.add_argument("--patience", type=int, default=0, help="Early-stop after this many non-improving epochs; 0 disables it")
     p.add_argument("--min-delta", type=float, default=0.0, help="Minimum validation loss improvement for best checkpoint")
+    p.add_argument("--retrieval-checkpoint", action="store_true", help="Save the best validation retrieval checkpoint")
+    p.add_argument("--retrieval-eval-every", type=int, default=5)
+    p.add_argument("--retrieval-min-delta", type=float, default=0.0)
+    p.add_argument("--retrieval-fusioninclude", nargs="*", default=["fusionOrig15=FC,SC", "fusionR2SN=R2SN"])
+    p.add_argument("--retrieval-output-map", nargs="*", default=["fusionOrig15=FC,SC", "fusionR2SN=R2SN"])
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -70,6 +75,92 @@ def load_arrays(args):
     return data, train_idx, val_idx, subjects_ref or []
 
 
+def corr_top1(x_true: np.ndarray, x_pred: np.ndarray) -> float:
+    xt = x_true - x_true.mean(axis=1, keepdims=True)
+    xp = x_pred - x_pred.mean(axis=1, keepdims=True)
+    xt = xt / (np.linalg.norm(xt, axis=1, keepdims=True) + 1e-8)
+    xp = xp / (np.linalg.norm(xp, axis=1, keepdims=True) + 1e-8)
+    cc = xt @ xp.T
+    order = np.argsort(-cc, axis=1)
+    ranks = np.array([np.where(order[i] == i)[0][0] for i in range(cc.shape[0])])
+    return float(np.mean(ranks == 0))
+
+
+def match_flavors(pattern: str, flavors):
+    if pattern == "all":
+        return list(flavors)
+    parts = [p for p in pattern.split(",") if p]
+    return [name for name in flavors if any(p in name for p in parts)]
+
+
+def parse_named_patterns(specs, arg_name):
+    out = []
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(f"{arg_name} entries must look like NAME=PATTERN: {spec}")
+        name, pattern = spec.split("=", 1)
+        if not name or not pattern:
+            raise ValueError(f"{arg_name} entries must look like NAME=PATTERN: {spec}")
+        out.append((name, pattern))
+    return out
+
+
+def choose_output_source(target, output_rules):
+    matches = [source for source, pattern in output_rules if target in match_flavors(pattern, [target])]
+    if len(matches) > 1:
+        raise ValueError(f"Multiple retrieval output sources match {target}: {matches}")
+    return matches[0] if matches else None
+
+
+def compute_outputaware_retrieval(
+    model,
+    tensors,
+    arrays,
+    transformers,
+    split_idx,
+    flavors,
+    device,
+    fusion_specs,
+    output_rules,
+):
+    model.eval()
+    fusion_by_name = {}
+    for fusion_name, pattern in fusion_specs:
+        include = match_flavors(pattern, flavors)
+        if not include:
+            raise ValueError(f"No flavors matched retrieval fusion {fusion_name}={pattern}")
+        fusion_by_name[fusion_name] = include
+
+    missing = [name for name, _ in output_rules if name not in fusion_by_name]
+    if missing:
+        raise ValueError(f"Retrieval output-map sources are missing from fusioninclude: {missing}")
+
+    rows = []
+    with torch.no_grad():
+        x = {name: tensors[name][split_idx].to(device) for name in flavors}
+        z, _, _ = model.encode(x, sample=False)
+        fused_cache = {}
+        for target in flavors:
+            fusion_name = choose_output_source(target, output_rules)
+            if fusion_name is None:
+                raise ValueError(f"No retrieval output-map rule matched target {target}")
+            if fusion_name not in fused_cache:
+                fused_cache[fusion_name] = model.fuse(z, fusion_by_name[fusion_name], normalize=True)
+            pred_pc = model.decode(fused_cache[fusion_name], target).cpu().numpy()
+            pred = transformers[target].inverse_transform(pred_pc)
+            true = arrays[target][split_idx]
+            rows.append({
+                "target": target,
+                "fusion_source": fusion_name,
+                "top1acc": corr_top1(true, pred),
+            })
+
+    return {
+        "top1acc": float(np.mean([row["top1acc"] for row in rows])),
+        "rows": rows,
+    }
+
+
 def make_checkpoint(
     model,
     input_dims,
@@ -83,6 +174,9 @@ def make_checkpoint(
     best_val_loss,
     checkpoint_kind,
     stopped_early,
+    best_retrieval_epoch=0,
+    best_retrieval_top1acc=None,
+    retrieval_details=None,
 ):
     return {
         "model_state": model.state_dict(),
@@ -100,6 +194,9 @@ def make_checkpoint(
         "epoch": history[-1]["epoch"] if history else 0,
         "best_epoch": best_epoch,
         "best_val_loss": best_val_loss,
+        "best_retrieval_epoch": best_retrieval_epoch,
+        "best_retrieval_top1acc": best_retrieval_top1acc,
+        "retrieval_details": retrieval_details,
         "checkpoint_kind": checkpoint_kind,
         "stopped_early": stopped_early,
     }
@@ -111,6 +208,10 @@ def main():
         raise ValueError("--patience must be >= 0")
     if args.min_delta < 0:
         raise ValueError("--min-delta must be >= 0")
+    if args.retrieval_checkpoint and args.retrieval_eval_every <= 0:
+        raise ValueError("--retrieval-eval-every must be > 0")
+    if args.retrieval_min_delta < 0:
+        raise ValueError("--retrieval-min-delta must be >= 0")
 
     outdir = Path(args.outputdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -135,8 +236,14 @@ def main():
 
     history = []
     best_ckpt = outdir / "newkraken_best.pt"
+    best_retrieval_ckpt = outdir / "newkraken_best_retrieval.pt"
     best_epoch = 0
     best_val_loss = float("inf")
+    best_retrieval_epoch = 0
+    best_retrieval_top1acc = -float("inf")
+    best_retrieval_details = None
+    retrieval_fusion_specs = parse_named_patterns(args.retrieval_fusioninclude, "--retrieval-fusioninclude")
+    retrieval_output_rules = parse_named_patterns(args.retrieval_output_map, "--retrieval-output-map")
     epochs_without_improvement = 0
     stopped_early = False
     for epoch in range(args.epochs):
@@ -191,11 +298,38 @@ def main():
         row["is_best"] = improved
         row["best_val_loss"] = best_val_loss
         row["epochs_without_improvement"] = epochs_without_improvement
+        retrieval_improved = False
+        if args.retrieval_checkpoint and (
+            row["epoch"] == 1 or row["epoch"] % args.retrieval_eval_every == 0 or row["epoch"] == args.epochs
+        ):
+            retrieval = compute_outputaware_retrieval(
+                model,
+                tensors,
+                arrays,
+                transformers,
+                val_idx,
+                list(input_dims.keys()),
+                args.device,
+                retrieval_fusion_specs,
+                retrieval_output_rules,
+            )
+            retrieval_improved = retrieval["top1acc"] > best_retrieval_top1acc + args.retrieval_min_delta
+            if retrieval_improved:
+                best_retrieval_epoch = row["epoch"]
+                best_retrieval_top1acc = retrieval["top1acc"]
+                best_retrieval_details = retrieval
+            row["retrieval_top1acc"] = retrieval["top1acc"]
+            row["best_retrieval_top1acc"] = best_retrieval_top1acc
+            row["is_best_retrieval"] = retrieval_improved
         history.append(row)
         best_mark = " best" if improved else ""
+        retrieval_msg = ""
+        if "retrieval_top1acc" in row:
+            retrieval_mark = " best_retrieval" if retrieval_improved else ""
+            retrieval_msg = f" retrieval_top1={row['retrieval_top1acc']:.4f}{retrieval_mark}"
         print(
             f"epoch {row['epoch']:04d} train={row['train_loss']:.4f} "
-            f"val={row['val_loss']:.4f} no_improve={epochs_without_improvement}{best_mark}"
+            f"val={row['val_loss']:.4f} no_improve={epochs_without_improvement}{best_mark}{retrieval_msg}"
         )
 
         if improved:
@@ -213,8 +347,33 @@ def main():
                     best_val_loss,
                     "best_val",
                     stopped_early,
+                    best_retrieval_epoch,
+                    best_retrieval_top1acc if best_retrieval_epoch else None,
+                    best_retrieval_details,
                 ),
                 best_ckpt,
+            )
+
+        if retrieval_improved:
+            torch.save(
+                make_checkpoint(
+                    model,
+                    input_dims,
+                    transformers,
+                    train_idx,
+                    val_idx,
+                    subjects,
+                    args,
+                    history,
+                    best_epoch,
+                    best_val_loss,
+                    "best_retrieval",
+                    stopped_early,
+                    best_retrieval_epoch,
+                    best_retrieval_top1acc,
+                    best_retrieval_details,
+                ),
+                best_retrieval_ckpt,
             )
 
         if args.patience > 0 and epochs_without_improvement >= args.patience:
@@ -235,11 +394,16 @@ def main():
         best_val_loss,
         "last",
         stopped_early,
+        best_retrieval_epoch,
+        best_retrieval_top1acc if best_retrieval_epoch else None,
+        best_retrieval_details,
     )
     ckpt = outdir / "newkraken_checkpoint.pt"
     torch.save(checkpoint, ckpt)
     if best_epoch == 0:
         torch.save(checkpoint, best_ckpt)
+    if args.retrieval_checkpoint and best_retrieval_epoch == 0:
+        torch.save(checkpoint, best_retrieval_ckpt)
     with open(outdir / "train_history.json", "w") as f:
         json.dump(history, f, indent=2)
     with open(outdir / "train_summary.json", "w") as f:
@@ -250,9 +414,14 @@ def main():
             "epochs_ran": len(history),
             "last_checkpoint": str(ckpt),
             "best_checkpoint": str(best_ckpt),
+            "best_retrieval_epoch": best_retrieval_epoch,
+            "best_retrieval_top1acc": best_retrieval_top1acc if best_retrieval_epoch else None,
+            "best_retrieval_checkpoint": str(best_retrieval_ckpt) if args.retrieval_checkpoint else None,
         }, f, indent=2)
     print(f"Saved {ckpt}")
     print(f"Saved best validation checkpoint: {best_ckpt}")
+    if args.retrieval_checkpoint:
+        print(f"Saved best retrieval checkpoint: {best_retrieval_ckpt}")
 
 
 if __name__ == "__main__":

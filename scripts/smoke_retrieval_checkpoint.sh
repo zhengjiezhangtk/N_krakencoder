@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
-PYTHON=/share/home/zjzhang/.conda/envs/krakencoder/bin/python
+ROOT=/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
+PYTHON=/home/zhangzhengjie/.conda/envs/krakencoder/bin/python
 
 RUN_ID=$(date +%Y%m%d_%H%M%S)
 OUT_DIR=${ROOT}/results/smoke_retrieval_checkpoint_${RUN_ID}

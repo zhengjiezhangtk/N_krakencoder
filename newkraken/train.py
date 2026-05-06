@@ -75,6 +75,83 @@ def load_arrays(args):
     return data, train_idx, val_idx, subjects_ref or []
 
 
+def flavor_family(name: str) -> str:
+    if "R2SN" in name:
+        return "R2SN"
+    if "FCpcorr" in name:
+        return "FCpcorr"
+    if "FCcorr" in name:
+        return "FCcorr"
+    if name.startswith("SC"):
+        return "SC"
+    return "other"
+
+
+def new_loss_accumulator():
+    return {
+        "total_loss": 0.0,
+        "recon_loss": 0.0,
+        "kl_loss": 0.0,
+        "contrastive_loss": 0.0,
+        "weighted_recon_loss": 0.0,
+        "weighted_kl_loss": 0.0,
+        "weighted_contrastive_loss": 0.0,
+        "recon_loss_by_target": {},
+        "recon_loss_by_family": {},
+    }
+
+
+def add_loss_stats(acc, loss, args):
+    total = float(loss["loss"].detach())
+    recon = float(loss["recon_loss"].detach())
+    kl = float(loss["kl_loss"].detach())
+    contrastive = float(loss["contrastive_loss"].detach())
+
+    acc["total_loss"] += total
+    acc["recon_loss"] += recon
+    acc["kl_loss"] += kl
+    acc["contrastive_loss"] += contrastive
+    acc["weighted_recon_loss"] += recon
+    acc["weighted_kl_loss"] += args.kl_weight * kl
+    acc["weighted_contrastive_loss"] += args.contrastive_weight * contrastive
+
+    family_values = {}
+    for target, value in loss.get("recon_loss_by_target", {}).items():
+        value = float(value.detach())
+        acc["recon_loss_by_target"][target] = acc["recon_loss_by_target"].get(target, 0.0) + value
+        family_values.setdefault(flavor_family(target), []).append(value)
+    for family, values in family_values.items():
+        acc["recon_loss_by_family"][family] = acc["recon_loss_by_family"].get(family, 0.0) + float(np.mean(values))
+
+
+def finish_loss_stats(acc, n_batches, prefix):
+    n_batches = max(1, n_batches)
+    out = {}
+    for key in (
+        "total_loss",
+        "recon_loss",
+        "kl_loss",
+        "contrastive_loss",
+        "weighted_recon_loss",
+        "weighted_kl_loss",
+        "weighted_contrastive_loss",
+    ):
+        out[f"{prefix}_{key}"] = acc[key] / n_batches
+
+    total = out[f"{prefix}_total_loss"]
+    for key in ("weighted_recon_loss", "weighted_kl_loss", "weighted_contrastive_loss"):
+        ratio_key = key.replace("weighted_", "weighted_") + "_ratio"
+        out[f"{prefix}_{ratio_key}"] = out[f"{prefix}_{key}"] / total if abs(total) > 1e-12 else 0.0
+
+    out[f"{prefix}_recon_loss_by_target"] = {
+        key: value / n_batches for key, value in sorted(acc["recon_loss_by_target"].items())
+    }
+    out[f"{prefix}_recon_loss_by_family"] = {
+        key: value / n_batches for key, value in sorted(acc["recon_loss_by_family"].items())
+    }
+    return out
+
+
 def corr_top1(x_true: np.ndarray, x_pred: np.ndarray) -> float:
     xt = x_true - x_true.mean(axis=1, keepdims=True)
     xp = x_pred - x_pred.mean(axis=1, keepdims=True)
@@ -248,7 +325,7 @@ def main():
     stopped_early = False
     for epoch in range(args.epochs):
         model.train()
-        train_loss = 0.0
+        train_acc = new_loss_accumulator()
         for x, labels in train_loader:
             x = {k: v.to(args.device) for k, v in x.items()}
             labels = labels.to(args.device)
@@ -264,10 +341,10 @@ def main():
             loss["loss"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
-            train_loss += float(loss["loss"].detach())
+            add_loss_stats(train_acc, loss, args)
 
         model.eval()
-        val_loss = 0.0
+        val_acc = new_loss_accumulator()
         with torch.no_grad():
             for x, labels in val_loader:
                 x = {k: v.to(args.device) for k, v in x.items()}
@@ -280,13 +357,17 @@ def main():
                     temperature=args.temperature,
                     sample_latent=not args.deterministic,
                 )
-                val_loss += float(loss["loss"])
+                add_loss_stats(val_acc, loss, args)
 
+        train_stats = finish_loss_stats(train_acc, len(train_loader), "train")
+        val_stats = finish_loss_stats(val_acc, len(val_loader), "val")
         row = {
             "epoch": epoch + 1,
-            "train_loss": train_loss / max(1, len(train_loader)),
-            "val_loss": val_loss / max(1, len(val_loader)),
+            "train_loss": train_stats["train_total_loss"],
+            "val_loss": val_stats["val_total_loss"],
         }
+        row.update(train_stats)
+        row.update(val_stats)
         improved = row["val_loss"] < best_val_loss - args.min_delta
         if improved:
             best_epoch = row["epoch"]
@@ -329,7 +410,14 @@ def main():
             retrieval_msg = f" retrieval_top1={row['retrieval_top1acc']:.4f}{retrieval_mark}"
         print(
             f"epoch {row['epoch']:04d} train={row['train_loss']:.4f} "
-            f"val={row['val_loss']:.4f} no_improve={epochs_without_improvement}{best_mark}{retrieval_msg}"
+            f"val={row['val_loss']:.4f} "
+            f"train_parts={row['train_weighted_recon_loss']:.4f}/"
+            f"{row['train_weighted_kl_loss']:.4f}/"
+            f"{row['train_weighted_contrastive_loss']:.4f} "
+            f"val_parts={row['val_weighted_recon_loss']:.4f}/"
+            f"{row['val_weighted_kl_loss']:.4f}/"
+            f"{row['val_weighted_contrastive_loss']:.4f} "
+            f"no_improve={epochs_without_improvement}{best_mark}{retrieval_msg}"
         )
 
         if improved:

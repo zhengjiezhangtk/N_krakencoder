@@ -119,12 +119,18 @@ class NewKrakencoder(nn.Module):
         flavors = list(x.keys())
 
         recon_loss = x[next(iter(x))].new_tensor(0.0)
+        recon_by_target = {name: x[next(iter(x))].new_tensor(0.0) for name in flavors}
         npairs = 0
         for src in flavors:
             for tgt in flavors:
-                recon_loss = recon_loss + F.mse_loss(self.decode(z[src], tgt), x[tgt])
+                pair_loss = F.mse_loss(self.decode(z[src], tgt), x[tgt])
+                recon_loss = recon_loss + pair_loss
+                recon_by_target[tgt] = recon_by_target[tgt] + pair_loss
                 npairs += 1
         recon_loss = recon_loss / max(1, npairs)
+        recon_by_target = {
+            name: value / max(1, len(flavors)) for name, value in recon_by_target.items()
+        }
 
         kl = x[next(iter(x))].new_tensor(0.0)
         for name in flavors:
@@ -141,4 +147,7 @@ class NewKrakencoder(nn.Module):
             "recon_loss": recon_loss.detach(),
             "kl_loss": kl.detach(),
             "contrastive_loss": contrastive.detach(),
+            "recon_loss_by_target": {
+                name: value.detach() for name, value in recon_by_target.items()
+            },
         }

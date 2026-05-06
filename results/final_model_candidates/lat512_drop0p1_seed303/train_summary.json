@@ -1,0 +1,11 @@
+{
+  "best_epoch": 90,
+  "best_val_loss": 56.45477294921875,
+  "stopped_early": false,
+  "epochs_ran": 500,
+  "last_checkpoint": "/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder/results/hcp19_outputaware_fifth_repeat_seed_sweep_20260506_060156/C5_kl1em5_cw1p0_drop0p1_lat512_seed303/newkraken_checkpoint.pt",
+  "best_checkpoint": "/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder/results/hcp19_outputaware_fifth_repeat_seed_sweep_20260506_060156/C5_kl1em5_cw1p0_drop0p1_lat512_seed303/newkraken_best.pt",
+  "best_retrieval_epoch": 220,
+  "best_retrieval_top1acc": 0.8567621585609594,
+  "best_retrieval_checkpoint": "/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder/results/hcp19_outputaware_fifth_repeat_seed_sweep_20260506_060156/C5_kl1em5_cw1p0_drop0p1_lat512_seed303/newkraken_best_retrieval.pt"
+}

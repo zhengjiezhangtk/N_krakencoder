@@ -10,8 +10,8 @@ The goal is not to replace the old project yet. This prototype is a smaller sand
 ## Smoke Test
 
 ```bash
-cd /gpfs/userdata/zjzhang/krakencoder/New_krakencoder
-/share/home/zjzhang/.conda/envs/krakencoder/bin/python -m newkraken.train \
+cd /data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
+/home/zhangzhengjie/.conda/envs/krakencoder/bin/python -m newkraken.train \
   --synthetic \
   --outputdir results/smoke \
   --epochs 2 \
@@ -19,7 +19,7 @@ cd /gpfs/userdata/zjzhang/krakencoder/New_krakencoder
   --pca-dim 32 \
   --latent-dim 16
 
-/share/home/zjzhang/.conda/envs/krakencoder/bin/python -m newkraken.evaluate \
+/home/zhangzhengjie/.conda/envs/krakencoder/bin/python -m newkraken.evaluate \
   --synthetic \
   --checkpoint results/smoke/newkraken_checkpoint.pt \
   --fusioninclude fusionAll=all fusionR2SN=R2SN \

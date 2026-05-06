@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
+ROOT=/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
 REMOTE=${REMOTE:-n10}
 EPOCHS=${EPOCHS:-200}
 PATIENCE=${PATIENCE:-0}

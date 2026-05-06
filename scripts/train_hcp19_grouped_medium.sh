@@ -5,10 +5,10 @@ set -euo pipefail
 # Uses deterministic latent training and evaluates grouped fusion:
 # fusionAll=all, fusionOrig15=FC+SC, fusionR2SN=R2SN.
 
-ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
-DATA_DIR=/gpfs/userdata/zjzhang/krakencoder/krakencoder/example_data/split_fields/true_data/common_filtered
+ROOT=/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
+DATA_DIR=/data/users/zhangzhengjie/krakencoder_migration/data/common_filtered
 SUBJECT_FILE=${DATA_DIR}/results_encoded/subject_splits_20260106.mat
-PYTHON=/share/home/zjzhang/.conda/envs/krakencoder/bin/python
+PYTHON=/home/zhangzhengjie/.conda/envs/krakencoder/bin/python
 
 RUN_ID=$(date +%Y%m%d_%H%M%S)
 OUT_DIR=${ROOT}/results/hcp19_grouped_medium_${RUN_ID}

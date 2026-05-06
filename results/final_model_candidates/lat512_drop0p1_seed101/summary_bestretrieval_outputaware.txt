@@ -1,0 +1,28 @@
+CSV: /data/users/zhangzhengjie/krakencoder_migration/New_krakencoder/results/hcp19_outputaware_fifth_repeat_seed_sweep_20260506_060156/A5_kl1em5_cw1p0_drop0p1_lat512_seed101/fusion_bestretrieval_outputaware_test.csv
+source	group	n	top1acc	top2acc	avgrank_pct	avgcorr_resid
+outputAware	FCcorr	6	0.970539	0.988215	0.999581	0.501090
+outputAware	FCpcorr	3	0.500000	0.580808	0.907860	0.071072
+outputAware	R2SN	4	0.943182	0.977273	0.999199	0.482692
+outputAware	SC	6	0.764310	0.859428	0.991275	0.359027
+outputAware	all	19	0.825359	0.880914	0.982395	0.384457
+
+path	top1acc	top2acc	avgrank_pct	avgcorr_resid
+outputAware[fusionOrig15]->FCcorr_fs86_hpf	0.964646	0.989899	0.999667	0.589484
+outputAware[fusionOrig15]->FCcorr_fs86_hpfgsr	0.989899	0.994949	0.999923	0.595132
+outputAware[fusionOrig15]->FCpcorr_fs86_hpf	0.823232	0.893939	0.997411	0.142713
+outputAware[fusionOrig15]->FCcorr_shen268_hpf	0.949495	0.989899	0.999641	0.474971
+outputAware[fusionOrig15]->FCcorr_shen268_hpfgsr	0.994949	1.000000	0.999974	0.486273
+outputAware[fusionOrig15]->FCpcorr_shen268_hpf	0.641414	0.772727	0.985130	0.051447
+outputAware[fusionOrig15]->FCcorr_coco439_hpf	0.929293	0.959596	0.998641	0.424050
+outputAware[fusionOrig15]->FCcorr_coco439_hpfgsr	0.994949	0.994949	0.999641	0.436630
+outputAware[fusionOrig15]->FCpcorr_coco439_hpf	0.035354	0.075758	0.741040	0.019055
+outputAware[fusionOrig15]->SCsdstream_fs86_volnorm	0.641414	0.772727	0.985541	0.449998
+outputAware[fusionOrig15]->SCifod2act_fs86_volnorm	0.580808	0.712121	0.979490	0.484061
+outputAware[fusionOrig15]->SCsdstream_shen268_volnorm	0.878788	0.944444	0.997052	0.306938
+outputAware[fusionOrig15]->SCifod2act_shen268_volnorm	0.873737	0.929293	0.996206	0.366805
+outputAware[fusionOrig15]->SCsdstream_coco439_volnorm	0.762626	0.868687	0.992411	0.235930
+outputAware[fusionOrig15]->SCifod2act_coco439_volnorm	0.848485	0.929293	0.996949	0.310430
+outputAware[fusionR2SN]->R2SN_fs86	0.959596	0.969697	0.999436	0.531020
+outputAware[fusionR2SN]->R2SN_shen268	1.000000	1.000000	1.000000	0.471274
+outputAware[fusionR2SN]->R2SN_coco439	0.863636	0.954545	0.998411	0.427954
+outputAware[fusionR2SN]->R2SN_bna274	0.949495	0.984848	0.998949	0.500518

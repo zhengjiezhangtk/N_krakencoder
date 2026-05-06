@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
+ROOT=/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
 
 cd "$ROOT"
 

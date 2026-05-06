@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CSV_FILE=${1:?Usage: summarize_fusion_csv.sh path/to/fusion.csv}
-PYTHON=/share/home/zjzhang/.conda/envs/krakencoder/bin/python
+PYTHON=/home/zhangzhengjie/.conda/envs/krakencoder/bin/python
 
 "$PYTHON" - "$CSV_FILE" <<'PY'
 import csv

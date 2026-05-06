@@ -3,10 +3,10 @@ set -euo pipefail
 
 # Small 19-flavor run using best-val checkpointing and output-aware evaluation.
 
-ROOT=/gpfs/userdata/zjzhang/krakencoder/New_krakencoder
-DATA_DIR=/gpfs/userdata/zjzhang/krakencoder/krakencoder/example_data/split_fields/true_data/common_filtered
+ROOT=/data/users/zhangzhengjie/krakencoder_migration/New_krakencoder
+DATA_DIR=/data/users/zhangzhengjie/krakencoder_migration/data/common_filtered
 SUBJECT_FILE=${DATA_DIR}/results_encoded/subject_splits_20260106.mat
-PYTHON=/share/home/zjzhang/.conda/envs/krakencoder/bin/python
+PYTHON=/home/zhangzhengjie/.conda/envs/krakencoder/bin/python
 
 EPOCHS=${EPOCHS:-10}
 PATIENCE=${PATIENCE:-3}
